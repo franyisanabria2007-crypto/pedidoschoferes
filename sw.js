@@ -30,7 +30,7 @@ self.addEventListener('notificationclick', (event) => {
   );
 });
 
-// Listo para Web Push (VAPID) cuando se envíe desde PocketBase / Cloudflare Worker
+// Web Push (VAPID) enviado desde Cloudflare Worker / PocketBase con la app cerrada
 self.addEventListener('push', (event) => {
   let payload = {
     title: 'Pedidos Flash · Nuevo pedido disponible',
