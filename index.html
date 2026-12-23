@@ -313,6 +313,15 @@
       <button type="button" onclick="solicitarPermisoGpsManual()" class="text-label-lg text-on-error-container underline shrink-0">Activar</button>
     </div>
 
+    <!-- Banner Permiso Notificaciones -->
+    <div id="banner-permiso-notif" class="hidden bg-tertiary-container border-b border-tertiary/30 px-gutter-lg py-2 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2 min-w-0">
+        <i data-lucide="bell-ring" class="w-4 h-4 text-on-tertiary-container shrink-0"></i>
+        <span id="txt-banner-notif" class="text-body-sm text-on-tertiary-container leading-snug">Activa las alertas para enterarte al instante de pedidos disponibles.</span>
+      </div>
+      <button type="button" id="btn-banner-activar-notif" onclick="solicitarPermisoNotificacionesManual()" class="btn-spring text-label-lg text-on-tertiary-container underline shrink-0">Activar</button>
+    </div>
+
     <!-- 2. TARJETA COMPACTA DOBLE BALANCE (GANANCIA NETA = CARRERA - $0.05) -->
     <section class="grid grid-cols-2 divide-x divide-outline-variant bg-surface border-b border-outline-variant">
       <button type="button" onclick="abrirModalDobleBalance('servicios')" class="btn-spring text-left px-gutter-lg py-2.5 hover:bg-surface-container-low transition-colors">
@@ -352,6 +361,31 @@
     <main id="contenedor-pedidos" class="flex-1 divide-y divide-outline-variant bg-surface">
       <div class="p-gutter-lg text-center text-body-sm text-on-surface-variant">Conectando con Central Nirgua...</div>
     </main>
+
+    <!-- Alerta Flotante de Nuevo Pedido Disponible -->
+    <div id="alerta-nuevo-pedido" class="hidden fixed bottom-[72px] left-1/2 -translate-x-1/2 z-[45] w-[94%] max-w-[404px] bg-primary text-on-primary rounded-xl shadow-2xl border border-secondary/40 p-3.5 flex flex-col gap-2.5 btn-pulso-solar">
+      <div class="flex items-start justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <div class="w-9 h-9 rounded-full bg-secondary text-on-secondary flex items-center justify-center shrink-0">
+            <i data-lucide="bell-ring" class="w-4 h-4"></i>
+          </div>
+          <div class="min-w-0">
+            <p id="alerta-np-titulo" class="text-label-lg font-bold text-on-primary truncate">¡Pedido disponible!</p>
+            <p id="alerta-np-detalle" class="text-body-sm text-on-primary/80 truncate">Nueva carrera en Nirgua</p>
+          </div>
+        </div>
+        <button type="button" onclick="cerrarAlertaNuevoPedido()" class="btn-spring w-7 h-7 rounded-full bg-on-primary/10 text-on-primary flex items-center justify-center shrink-0" title="Descartar alerta">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <div class="flex items-center gap-2">
+        <span id="alerta-np-monto" class="font-mono text-title-md font-bold text-secondary bg-surface px-2.5 py-1.5 rounded-md tabular-nums shrink-0">+$0.00</span>
+        <button type="button" id="btn-alerta-np-ver" onclick="abrirPedidoDesdeAlerta()" class="btn-spring flex-1 bg-secondary text-on-secondary text-label-lg py-2 rounded-md flex items-center justify-center gap-1.5">
+          <span>Ver pedido</span>
+          <i data-lucide="arrow-right" class="w-4 h-4"></i>
+        </button>
+      </div>
+    </div>
 
     <!-- 5. BARRA DE NAVEGACIÓN INFERIOR -->
     <nav class="fixed bottom-0 left-0 right-0 z-40 bg-surface border-t border-outline-variant py-1.5 px-gutter-sm">
@@ -923,6 +957,7 @@
       </header>
       <div class="text-body-sm text-on-surface-variant flex flex-col gap-gutter-sm leading-relaxed">
         <p><strong class="text-on-surface">Geolocalización:</strong> Utilizada únicamente mientras estás en línea para asignar carreras cercanas en Nirgua y mostrar tu recorrido al cliente.</p>
+        <p><strong class="text-on-surface">Notificaciones:</strong> Te avisamos con sonido, vibración y alerta en pantalla cada vez que aparece un pedido disponible mientras estás en línea.</p>
         <p><strong class="text-on-surface">Servidor Central:</strong> Todas las tarifas, ubicaciones y comprobantes se sincronizan en tiempo real con el servidor central de Pedidos Flash Nirgua.</p>
       </div>
       <div class="grid grid-cols-2 gap-gutter-sm">
@@ -935,6 +970,10 @@
           <span id="txt-estado-permiso-notif">Alertas</span>
         </button>
       </div>
+      <button type="button" onclick="probarAlertaNuevoPedido()" class="btn-spring w-full py-2.5 px-3 rounded-md bg-secondary-container text-on-secondary-container border border-secondary/30 text-label-lg flex items-center justify-center gap-1.5">
+        <i data-lucide="bell-ring" class="w-4 h-4"></i>
+        <span>Probar sonido y notificación</span>
+      </button>
       <button type="button" onclick="cerrarModalPrivacidad()" class="btn-spring w-full bg-primary text-on-primary text-label-lg py-3 rounded-md">
         Entendido
       </button>
@@ -983,7 +1022,12 @@
     let choferGpsPunto = null;
     let origenPuntoMapa = [10.1506, -68.5668];
     let destinoPuntoMapa = [10.1506, -68.5668];
-    let ultimoPedidoVistoId = null;
+    let pedidosPendientesVistos = new Set();
+    let sincronizacionInicialLista = false;
+    let alarmaPedidoIntervalId = null;
+    let alarmaPedidoRepeticiones = 0;
+    let pedidoAlertaActualId = null;
+    const TITULO_BASE_DOC = document.title;
     let audioHabilitado = true;
     let audioCtx = null;
     let fotoFacturaBase64 = null;
@@ -1094,12 +1138,65 @@
       return null;
     }
 
-    function dispararNotificacionSistema(titulo, cuerpo) {
-      if ("Notification" in window && Notification.permission === "granted") {
+    function registrarServiceWorkerNotificaciones() {
+      if (!('serviceWorker' in navigator)) return;
+      if (location.protocol !== 'https:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') return;
+
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+      navigator.serviceWorker.addEventListener('message', (event) => {
+        if (!event.data || event.data.type !== 'ABRIR_PEDIDO') return;
+        const pedidoId = event.data.pedidoId;
+        cerrarAlertaNuevoPedido();
+        if (pedidoId && todosLosPedidos[pedidoId]) {
+          verMapaYDetalle(pedidoId);
+        } else {
+          filtrarTab('disponibles');
+        }
+      });
+    }
+
+    async function dispararNotificacionSistema(titulo, cuerpo, opciones = {}) {
+      if (!("Notification" in window) || Notification.permission !== "granted") return;
+
+      const pedidoId = opciones.pedidoId || null;
+      const tag = opciones.tag || (pedidoId ? `pf-pedido-${pedidoId}` : 'pedidos-flash-chofer');
+      const config = {
+        body: cuerpo,
+        tag,
+        renotify: true,
+        requireInteraction: true,
+        vibrate: [220, 100, 220, 100, 320],
+        data: { pedidoId }
+      };
+
+      // Preferir Service Worker (obligatorio en Android Chrome para evitar Illegal constructor)
+      if ('serviceWorker' in navigator) {
         try {
-          new Notification(titulo, { body: cuerpo, tag: 'pedidos-flash-chofer' });
+          const reg = await navigator.serviceWorker.getRegistration();
+          if (reg && typeof reg.showNotification === 'function') {
+            await reg.showNotification(titulo, config);
+            return;
+          }
         } catch (e) {}
       }
+
+      try {
+        const notif = new Notification(titulo, {
+          body: cuerpo,
+          tag,
+          requireInteraction: true
+        });
+        notif.onclick = () => {
+          try { window.focus(); } catch (e) {}
+          cerrarAlertaNuevoPedido();
+          if (pedidoId && todosLosPedidos[pedidoId]) {
+            verMapaYDetalle(pedidoId);
+          } else {
+            filtrarTab('disponibles');
+          }
+          notif.close();
+        };
+      } catch (e) {}
     }
 
     // ================================================================
@@ -1349,8 +1446,6 @@
           }
         } catch (e) {}
       }
-
-
     }
 
     async function cargarTodosLosPedidosPocketBase() {
@@ -1362,8 +1457,8 @@
         lista.forEach(rec => {
           mapa[rec.id] = normalizarPedidoDesdePB(rec);
         });
-        detectarNuevosPedidosYAlertar(mapa);
         todosLosPedidos = mapa;
+        detectarNuevosPedidosYAlertar(todosLosPedidos);
         actualizarIndicadorServidorPB(true);
         calcularDobleBalance();
         renderizarPedidos();
@@ -1384,13 +1479,12 @@
           if (!e || !e.record) return;
           if (e.action === 'delete') {
             delete todosLosPedidos[e.record.id];
+            pedidosPendientesVistos.delete(e.record.id);
+            if (pedidoAlertaActualId === e.record.id) cerrarAlertaNuevoPedido();
           } else {
             const norm = normalizarPedidoDesdePB(e.record);
-            const mapaTemp = { ...todosLosPedidos, [e.record.id]: norm };
-            if (e.action === 'create') {
-              detectarNuevosPedidosYAlertar(mapaTemp);
-            }
-            todosLosPedidos[e.record.id] = norm;
+            todosLosPedidos = { [e.record.id]: norm, ...todosLosPedidos };
+            detectarNuevosPedidosYAlertar(todosLosPedidos);
           }
           actualizarIndicadorServidorPB(true);
           calcularDobleBalance();
@@ -1438,6 +1532,8 @@
     // ================================================================
     window.addEventListener('DOMContentLoaded', async () => {
       lucide.createIcons();
+      registrarServiceWorkerNotificaciones();
+      prepararDesbloqueoAudioPorInteraccion();
       actualizarEstadoVisualPermisos();
       activarWakeLockPantalla();
       cargarDatosBancariosLocalesChofer();
@@ -1459,6 +1555,7 @@
         document.getElementById('header-nombre-chofer').innerText = choferActual.nombre;
         document.getElementById('chofer-avatar-initials').innerText = obtenerIniciales(choferActual.nombre);
         actualizarBadgeVehiculoHeader(choferActual.vehiculo);
+        actualizarEstadoVisualPermisos();
         iniciarConexionChoferPocketBase();
 
         buscarChoferPorTelefonoPB(tel).then(data => {
@@ -1477,6 +1574,15 @@
       }
 
       await iniciarSincronizacionPocketBase();
+
+      // Si entró desde clic en una notificación (?pedido=ID), abrir directamente esa carrera
+      try {
+        const pedidoParam = new URLSearchParams(window.location.search).get('pedido');
+        if (pedidoParam && todosLosPedidos[pedidoParam]) {
+          verMapaYDetalle(pedidoParam);
+        }
+      } catch (e) {}
+
       iniciarSeguimientoGps();
     });
 
@@ -1757,10 +1863,13 @@
 
       iniciarConexionChoferPocketBase();
       iniciarSeguimientoGps();
+      desbloquearAudio();
+      actualizarEstadoVisualPermisos();
       renderizarPedidos();
       actualizarMarcadoresMapaPrincipal();
       sincronizarCarreraActivaEnVivo();
       mostrarToast(`Bienvenido, ${choferActual.nombre} (${choferActual.vehiculo})`, "Conectado", "success");
+      detectarNuevosPedidosYAlertar(todosLosPedidos);
     }
 
     async function cerrarSesionChofer() {
@@ -1768,12 +1877,17 @@
         if (choferActual && choferActual.pbId) {
           try { await pb.collection('choferes').update(choferActual.pbId, { enLinea: false }); } catch (e) {}
         }
+        cerrarAlertaNuevoPedido();
+        pedidosPendientesVistos.clear();
+        sincronizacionInicialLista = false;
+        document.title = TITULO_BASE_DOC;
         localStorage.removeItem('chofer_pedidosflash_v2');
         localStorage.removeItem('chofer_active_order_id');
         localStorage.removeItem('chofer_camera_pending');
         choferActual = null;
         pedidoActivoModalId = null;
         document.getElementById('pantalla-auth').classList.remove('hidden');
+        actualizarEstadoVisualPermisos();
         cambiarModoAuth('login');
       }
     }
@@ -1783,11 +1897,36 @@
     // ================================================================
     function actualizarEstadoVisualPermisos() {
       const txtNotif = document.getElementById('txt-estado-permiso-notif');
-      if ("Notification" in window && txtNotif) {
-        if (Notification.permission === "granted") txtNotif.innerText = "Alertas: Activas";
-        else if (Notification.permission === "denied") txtNotif.innerText = "Alertas: Bloqueadas";
-        else txtNotif.innerText = "Activar Alertas";
+      const bannerNotif = document.getElementById('banner-permiso-notif');
+      const txtBanner = document.getElementById('txt-banner-notif');
+      const btnBanner = document.getElementById('btn-banner-activar-notif');
+
+      if (!("Notification" in window)) {
+        if (txtNotif) txtNotif.innerText = "Alertas: No disp.";
+        if (bannerNotif) bannerNotif.classList.add('hidden');
+      } else {
+        const perm = Notification.permission;
+        if (txtNotif) {
+          if (perm === "granted") txtNotif.innerText = "Alertas: Activas";
+          else if (perm === "denied") txtNotif.innerText = "Alertas: Bloqueadas";
+          else txtNotif.innerText = "Activar Alertas";
+        }
+        if (bannerNotif) {
+          if (!choferActual || perm === "granted") {
+            bannerNotif.classList.add('hidden');
+          } else {
+            bannerNotif.classList.remove('hidden');
+            if (perm === "denied") {
+              if (txtBanner) txtBanner.innerText = "Las alertas están bloqueadas. Permítelas en los ajustes del navegador para recibir avisos.";
+              if (btnBanner) btnBanner.classList.add('hidden');
+            } else {
+              if (txtBanner) txtBanner.innerText = "Activa las alertas para enterarte al instante de pedidos disponibles.";
+              if (btnBanner) btnBanner.classList.remove('hidden');
+            }
+          }
+        }
       }
+
       if (navigator.permissions && navigator.permissions.query) {
         navigator.permissions.query({ name: 'geolocation' }).then(result => {
           actualizarBadgeGps(result.state);
@@ -1844,12 +1983,32 @@
     }
 
     function solicitarPermisoNotificacionesManual() {
-      if (!("Notification" in window)) return;
-      Notification.requestPermission().then(perm => {
+      desbloquearAudio();
+      if (!("Notification" in window)) {
+        mostrarToast("Este navegador no soporta notificaciones del sistema; seguirás viendo alertas con sonido dentro de la app.", "Aviso", "info");
+        return;
+      }
+      const manejarResultado = (perm) => {
         actualizarEstadoVisualPermisos();
-        if (perm === "granted") mostrarToast("Notificaciones activadas.", "Listo", "success");
-        else mostrarToast("Permiso de alertas bloqueado.", "Bloqueado", "error");
-      });
+        if (perm === "granted") {
+          emitirAlertaSonoraNuevoPedido();
+          dispararNotificacionSistema("🔔 Alertas activadas", "Te avisaremos cuando haya pedidos disponibles en Nirgua.", { tag: 'pf-notif-test' });
+          mostrarToast("Notificaciones activadas correctamente.", "Listo", "success");
+        } else if (perm === "denied") {
+          mostrarToast("Permiso bloqueado. Actívalo desde los ajustes del navegador.", "Bloqueado", "error");
+        }
+      };
+      try {
+        const res = Notification.requestPermission(manejarResultado);
+        if (res && typeof res.then === 'function') res.then(manejarResultado);
+      } catch (e) {}
+    }
+
+    function probarAlertaNuevoPedido() {
+      desbloquearAudio();
+      emitirAlertaSonoraNuevoPedido();
+      dispararNotificacionSistema("🛵 ¡Prueba de Pedido Disponible!", "Así te llegará el aviso cuando haya una carrera nueva.", { tag: 'pf-notif-test' });
+      mostrarToast("Prueba enviada: sonido, vibración y alerta.", "Prueba de Alerta", "success");
     }
 
     function abrirModalPrivacidad(e) {
@@ -1863,34 +2022,127 @@
       document.getElementById('modal-privacidad').classList.add('hidden');
     }
 
+    function desbloquearAudio() {
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        if (!audioCtx) audioCtx = new AudioCtx();
+        if (audioCtx.state === 'suspended') {
+          audioCtx.resume().catch(() => {});
+        }
+      } catch (e) {}
+    }
+
+    function prepararDesbloqueoAudioPorInteraccion() {
+      const eventos = ['pointerdown', 'touchstart', 'click'];
+      const handler = () => {
+        desbloquearAudio();
+        if (audioCtx && audioCtx.state === 'running') {
+          eventos.forEach(ev => document.removeEventListener(ev, handler, true));
+        }
+      };
+      eventos.forEach(ev => document.addEventListener(ev, handler, { capture: true, passive: true }));
+    }
+
     function emitirAlertaSonoraNuevoPedido() {
       if (!audioHabilitado) return;
       try {
-        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-        const tocarTono = (freq, inicio, duracion) => {
+        desbloquearAudio();
+        if (!audioCtx) return;
+        const tocarTono = (freq, inicio, duracion, volumen = 0.24) => {
           const osc = audioCtx.createOscillator();
           const gain = audioCtx.createGain();
+          osc.type = 'triangle';
           osc.frequency.setValueAtTime(freq, audioCtx.currentTime + inicio);
-          gain.gain.setValueAtTime(0.18, audioCtx.currentTime + inicio);
+          gain.gain.setValueAtTime(0.001, audioCtx.currentTime + inicio);
+          gain.gain.exponentialRampToValueAtTime(volumen, audioCtx.currentTime + inicio + 0.02);
           gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + inicio + duracion);
-          osc.connect(gain); gain.connect(audioCtx.destination);
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
           osc.start(audioCtx.currentTime + inicio);
           osc.stop(audioCtx.currentTime + inicio + duracion);
         };
-        tocarTono(523.25, 0, 0.25);
-        tocarTono(659.25, 0.10, 0.30);
-        tocarTono(783.99, 0.22, 0.45);
-        if (navigator.vibrate) navigator.vibrate([150, 75, 150]);
+        // Doble aviso ascendente claro para conductores en ruta
+        tocarTono(587.33, 0.00, 0.22);
+        tocarTono(880.00, 0.14, 0.30);
+        tocarTono(587.33, 0.50, 0.22);
+        tocarTono(1046.50, 0.64, 0.40);
+        if (navigator.vibrate) navigator.vibrate([220, 100, 220, 100, 320]);
       } catch(e) {}
     }
 
+    function detenerAlarmaPedido() {
+      if (alarmaPedidoIntervalId) {
+        clearInterval(alarmaPedidoIntervalId);
+        alarmaPedidoIntervalId = null;
+      }
+      alarmaPedidoRepeticiones = 0;
+    }
+
+    function iniciarAlarmaPedido(pedidoId) {
+      detenerAlarmaPedido();
+      emitirAlertaSonoraNuevoPedido();
+      alarmaPedidoRepeticiones = 1;
+      alarmaPedidoIntervalId = setInterval(() => {
+        const siguePendiente = pedidoId && todosLosPedidos[pedidoId] && todosLosPedidos[pedidoId].estado === 'pendiente';
+        if (!siguePendiente || !choferActual || choferActual.enLinea === false || !audioHabilitado || alarmaPedidoRepeticiones >= 4) {
+          detenerAlarmaPedido();
+          return;
+        }
+        alarmaPedidoRepeticiones++;
+        emitirAlertaSonoraNuevoPedido();
+      }, 7000);
+    }
+
+    function mostrarAlertaNuevoPedido(pedidoId, pNuevo, cantidadNuevos = 1) {
+      const box = document.getElementById('alerta-nuevo-pedido');
+      if (!box) return;
+      pedidoAlertaActualId = pedidoId;
+
+      const tiendaN = pNuevo?.assignedStore?.name || pNuevo?.tiendaNombre || 'Solicitud en Nirgua';
+      const numOrden = pNuevo?.orden || (pedidoId ? `#PF-${pedidoId.substring(pedidoId.length - 4)}` : '');
+      const gananciaEst = calcularGananciaNetaChofer(pNuevo);
+      const porFijar = esCarreraPorFijarPorChofer(pNuevo);
+
+      document.getElementById('alerta-np-titulo').innerText = cantidadNuevos > 1
+        ? `¡${cantidadNuevos} pedidos disponibles!`
+        : `¡Pedido disponible! ${numOrden}`;
+      document.getElementById('alerta-np-detalle').innerText = `${tiendaN} · ${pNuevo?.direccion || 'Nirgua'}`;
+      document.getElementById('alerta-np-monto').innerText = porFijar || gananciaEst <= 0
+        ? 'Fijar tarifa'
+        : `+$${gananciaEst.toFixed(2)}`;
+
+      box.classList.remove('hidden');
+      lucide.createIcons();
+    }
+
+    function cerrarAlertaNuevoPedido() {
+      detenerAlarmaPedido();
+      pedidoAlertaActualId = null;
+      const box = document.getElementById('alerta-nuevo-pedido');
+      if (box) box.classList.add('hidden');
+    }
+
+    function abrirPedidoDesdeAlerta() {
+      const id = pedidoAlertaActualId;
+      cerrarAlertaNuevoPedido();
+      if (id && todosLosPedidos[id] && todosLosPedidos[id].estado === 'pendiente') {
+        verMapaYDetalle(id);
+      } else {
+        filtrarTab('disponibles');
+      }
+    }
+
     function toggleAudioAlertas() {
+      desbloquearAudio();
       audioHabilitado = !audioHabilitado;
       const icono = document.getElementById('icono-audio-header');
       if (audioHabilitado) {
         icono.setAttribute('data-lucide', 'volume-2');
+        emitirAlertaSonoraNuevoPedido();
         mostrarToast("Alertas acústicas activadas.", "Sonido", "success");
       } else {
+        detenerAlarmaPedido();
         icono.setAttribute('data-lucide', 'volume-x');
         mostrarToast("Alertas silenciadas.", "Sonido", "info");
       }
@@ -1907,25 +2159,77 @@
     }
 
     function detectarNuevosPedidosYAlertar(nuevos) {
-      if (!choferActual) return;
-      const keys = Object.keys(nuevos);
+      const keys = Object.keys(nuevos || {});
       const pendientes = keys.filter(k => {
         const p = nuevos[k];
         return p && p.estado === 'pendiente' && esPedidoCompatibleConChofer(p);
       });
-      if (pendientes.length > 0) {
-        const masRecienteId = pendientes[0];
-        if (ultimoPedidoVistoId && ultimoPedidoVistoId !== masRecienteId) {
-          const pNuevo = nuevos[masRecienteId];
-          const tiendaN = pNuevo?.assignedStore?.name || pNuevo?.tiendaNombre || 'Solicitud en Nirgua';
-          const gananciaEst = calcularGananciaNetaChofer(pNuevo);
-          const textoMonto = gananciaEst > 0 ? `(+$${gananciaEst.toFixed(2)} neto)` : `(Fijar tarifa)`;
-          emitirAlertaSonoraNuevoPedido();
-          dispararNotificacionSistema("🛵 ¡Nueva Carrera Pedidos Flash!", `${tiendaN} ${textoMonto}`);
-          mostrarToast(`¡Nueva solicitud disponible! ${textoMonto}`, "Pedidos Flash", "success");
+      const pendientesSet = new Set(pendientes);
+
+      // Si un pedido ya no está pendiente, quitarlo de vistos para volver a avisar si se reabre
+      for (const idVisto of Array.from(pedidosPendientesVistos)) {
+        if (!pendientesSet.has(idVisto)) {
+          pedidosPendientesVistos.delete(idVisto);
         }
-        ultimoPedidoVistoId = masRecienteId;
       }
+
+      // Cerrar alerta flotante si el pedido ya fue tomado por otro chofer o cancelado
+      if (pedidoAlertaActualId && !pendientesSet.has(pedidoAlertaActualId)) {
+        cerrarAlertaNuevoPedido();
+      }
+
+      // Actualizar contador en el título de la pestaña
+      if (choferActual && choferActual.enLinea !== false && pendientes.length > 0) {
+        document.title = `(${pendientes.length}) ¡Pedido disponible! · Pedidos Flash`;
+      } else {
+        document.title = TITULO_BASE_DOC;
+      }
+
+      // No interrumpir si no ha iniciado sesión, está desconectado o ya lleva una carrera activa
+      if (!choferActual || choferActual.enLinea === false) return;
+      if (obtenerCarreraActivaDelChofer()) return;
+
+      const nuevosIds = pendientes.filter(id => !pedidosPendientesVistos.has(id));
+      if (nuevosIds.length === 0) {
+        sincronizacionInicialLista = true;
+        return;
+      }
+
+      nuevosIds.forEach(id => pedidosPendientesVistos.add(id));
+
+      // Ordenar para mostrar primero el más reciente (created/updated o orden de inserción)
+      nuevosIds.sort((a, b) => {
+        const ta = Date.parse(nuevos[a]?.created || nuevos[a]?.fecha || 0) || 0;
+        const tb = Date.parse(nuevos[b]?.created || nuevos[b]?.fecha || 0) || 0;
+        return tb - ta;
+      });
+
+      const masRecienteId = nuevosIds[0];
+      const pNuevo = nuevos[masRecienteId];
+      const tiendaN = pNuevo?.assignedStore?.name || pNuevo?.tiendaNombre || 'Solicitud en Nirgua';
+      const gananciaEst = calcularGananciaNetaChofer(pNuevo);
+      const textoMonto = (esCarreraPorFijarPorChofer(pNuevo) || gananciaEst <= 0)
+        ? 'Fijar tarifa'
+        : `+$${gananciaEst.toFixed(2)} neto`;
+
+      const esMultiples = nuevosIds.length > 1;
+      const tituloNotif = esMultiples
+        ? `🛵 ¡${nuevosIds.length} pedidos disponibles!`
+        : '🛵 ¡Nuevo pedido disponible!';
+      const cuerpoNotif = esMultiples
+        ? `El más reciente: ${tiendaN} (${textoMonto})`
+        : `${tiendaN} (${textoMonto})`;
+
+      mostrarAlertaNuevoPedido(masRecienteId, pNuevo, nuevosIds.length);
+      if (!sincronizacionInicialLista) {
+        sincronizacionInicialLista = true;
+        emitirAlertaSonoraNuevoPedido();
+      } else {
+        iniciarAlarmaPedido(masRecienteId);
+      }
+
+      dispararNotificacionSistema(tituloNotif, cuerpoNotif, { pedidoId: masRecienteId });
+      mostrarToast(`${cuerpoNotif}`, tituloNotif, "success");
     }
 
     function tocarAvatarChofer() {
@@ -1960,6 +2264,7 @@
 
     async function toggleEstadoEnLinea() {
       if (!choferActual) return;
+      desbloquearAudio();
       choferActual.enLinea = !choferActual.enLinea;
       guardarEstadoEnLocalStorage();
 
@@ -1972,7 +2277,14 @@
         } catch (e) {}
       }
       actualizarVistaEstadoConexion();
-      mostrarToast(choferActual.enLinea ? "En servicio." : "Turno pausado.", "Estado", "info");
+      if (choferActual.enLinea) {
+        mostrarToast("En servicio.", "Estado", "info");
+        detectarNuevosPedidosYAlertar(todosLosPedidos);
+      } else {
+        cerrarAlertaNuevoPedido();
+        document.title = TITULO_BASE_DOC;
+        mostrarToast("Turno pausado.", "Estado", "info");
+      }
     }
 
     function actualizarVistaEstadoConexion() {
@@ -2427,6 +2739,7 @@
 
       try {
         await actualizarPedidoPocketBase(id, updates);
+        cerrarAlertaNuevoPedido();
         pedidoActivoModalId = id;
         guardarEstadoEnLocalStorage();
         mostrarToast(`✓ Carrera aceptada (+$${gananciaNeta.toFixed(2)} netos). Dirígete al punto A.`, "Carrera Aceptada", "success");
@@ -3036,6 +3349,7 @@
 
     function cerrarModalEntregaCompletada() {
       document.getElementById('modal-entrega-completada').classList.add('hidden');
+      detectarNuevosPedidosYAlertar(todosLosPedidos);
     }
 
     // ================================================================
@@ -3369,6 +3683,7 @@
     function verMapaYDetalle(id) {
       const p = todosLosPedidos[id];
       if (!p) return;
+      cerrarAlertaNuevoPedido();
       pedidoActivoModalId = id;
       guardarEstadoEnLocalStorage();
 
