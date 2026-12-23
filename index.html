@@ -1232,8 +1232,14 @@
       if (!p.tarifaDelivery && p.costo_envio !== undefined && p.costo_envio !== null) p.tarifaDelivery = parseFloat(p.costo_envio);
       if (!p.gananciaChofer && p.ganancia_chofer !== undefined && p.ganancia_chofer !== null) p.gananciaChofer = parseFloat(p.ganancia_chofer);
       if (!p.montoFacturaTienda && p.monto_compra_tienda !== undefined && p.monto_compra_tienda !== null) p.montoFacturaTienda = parseFloat(p.monto_compra_tienda);
-      if (!p.fotoFacturaUrl && p.foto_factura) p.fotoFacturaUrl = p.foto_factura;
-      if (!p.fotoFacturaReembolsoUrl && p.foto_factura) p.fotoFacturaReembolsoUrl = p.foto_factura;
+      if (p.foto_factura) {
+        const esUrlCompleta = p.foto_factura.startsWith('http') || p.foto_factura.startsWith('data:image');
+        const urlFactura = esUrlCompleta
+          ? p.foto_factura
+          : `${POCKETBASE_URL}/api/files/pedidos/${p.id}/${p.foto_factura}`;
+        if (!p.fotoFacturaUrl) p.fotoFacturaUrl = urlFactura;
+        if (!p.fotoFacturaReembolsoUrl) p.fotoFacturaReembolsoUrl = urlFactura;
+      }
       if (p.pago_tienda_confirmado === true || p.estado_pago_tienda === 'pagado' || p.estado_pago_tienda === 'aprobado') {
         p.estadoPagoAdmin = 'pagado'; p.transferAccepted = true;
       } else if (p.solicita_pago_tienda === true && !p.estadoPagoAdmin) {
@@ -1253,7 +1259,13 @@
       if (updates.costoDelivery !== undefined) out.costo_envio = updates.costoDelivery;
       if (updates.gananciaChofer !== undefined) out.ganancia_chofer = updates.gananciaChofer;
       if (updates.montoFacturaTienda !== undefined) out.monto_compra_tienda = updates.montoFacturaTienda;
-      if (updates.fotoFacturaUrl !== undefined) out.foto_factura = updates.fotoFacturaUrl;
+      // FIX: No enviar Base64 ni sobrescribir foto_factura si es un string de URL o data:image
+      // Las fotos tipo File en PocketBase SOLO se suben con FormData.
+      delete out.fotoFacturaUrl;
+      delete out.fotoFacturaReembolsoUrl;
+      if (typeof out.foto_factura === 'string' && out.foto_factura.startsWith('data:image')) {
+        delete out.foto_factura;
+      }
       if (updates.pagoMovilTienda && typeof updates.pagoMovilTienda === 'object') {
         out.pm_tienda_banco = updates.pagoMovilTienda.banco || '';
         out.pm_tienda_tel = updates.pagoMovilTienda.telefono || '';
@@ -2533,18 +2545,28 @@
         abrirCamaraFacturaSegura();
         return;
       }
-      const fotoFinal = fotoFacturaBase64 || fotoRespaldo || p.fotoFacturaUrl || p.fotoFacturaReembolsoUrl || '';
       try {
+        // FIX: Solo actualizamos estado y fechas (la foto ya se subió en procesarFotoFacturaInput)
         await actualizarPedidoPocketBase(pedidoActivoModalId, {
-          estado: 'en_camino', pasoActual: 5, fotoFacturaUrl: fotoFinal, fotoFacturaReembolsoUrl: fotoFinal,
-          tieneFacturaSubida: tieneFoto, fechaInicioEntrega: new Date().toISOString(), fechaSalidaCliente: new Date().toISOString()
+          estado: 'en_camino',
+          pasoActual: 5,
+          tieneFacturaSubida: tieneFoto,
+          fechaInicioEntrega: new Date().toISOString(),
+          fechaSalidaCliente: new Date().toISOString()
         });
-        p.estado = 'en_camino'; p.pasoActual = 5;
+        p.estado = 'en_camino';
+        p.pasoActual = 5;
         sessionStorage.removeItem('chofer_last_invoice_preview');
         refrescarVistaFlujoModal(p);
-        if (mapaInstance) { mapaInstance.invalidateSize(); calcularRutaOSRMChofer(); }
+        if (mapaInstance) {
+          mapaInstance.invalidateSize();
+          calcularRutaOSRMChofer();
+        }
         mostrarToast("🛵 ¡Factura lista! Ahora sigue la ruta hacia el cliente (App y Bot sincronizados).", "En Camino al Cliente", "success");
-      } catch (e) { mostrarToast("Error al actualizar la ruta.", "Error", "error"); }
+      } catch (e) {
+        console.error('Error PocketBase en iniciarEntregaClientePaso4:', e);
+        mostrarToast("Error al actualizar la ruta: " + (e?.message || 'Revisa conexión'), "Error", "error");
+      }
     }
 
     async function finalizarEntregaCompletada() {
